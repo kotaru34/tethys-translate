@@ -1,122 +1,124 @@
-# Tethys Translate — специфікація v0.1 (проєкт для затвердження)
+# Tethys Translate — Specification v0.1 (draft for approval)
 
-Статус: **DRAFT — очікує затвердження власником.** Це вимоги й запропонована архітектура, не реалізований функціонал.
+Status: **DRAFT — awaiting owner approval.** These are requirements and a proposed architecture, not implemented functionality.
 
-## 1. Мета та межі
+## 1. Purpose and scope
 
-Tethys Translate — локальний сервіс нейронного машинного перекладу та інтеграція з AI-асистентом Yuki в Open WebUI (OWUI). Мета — компенсувати слабку мовну реалізацію сильно квантизованої LLM без заміни її логіки, знань, характеру чи агентних функцій. Yuki формує зміст переважно англійською; спеціалізований перекладач відповідає за мовну реалізацію. Розуміння оригінальних текстів, вибір мови та пояснення залишаються за Yuki.
+Tethys Translate is a local neural machine translation service and integration for the Yuki AI assistant in Open WebUI (OWUI). Its purpose is to compensate for the linguistic limitations of a heavily quantized LLM without replacing its reasoning, knowledge, personality, or agent capabilities. Yuki primarily composes content in English; a specialized translator handles linguistic realization. Understanding original texts, selecting languages, and producing explanations remain Yuki's responsibility.
 
-Основний кандидат: [VoxNexus-MT-0.6B-GGUF](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF), Q4_0 QAT (~346 MiB ваг), рушій [voxnexus-mt.cpp](https://github.com/VoxNexusAI/voxnexus-mt.cpp), CPU і CUDA. Це не оцінка фактичної RAM/VRAM і не гарантія якості або швидкості. Завантаження ваг потребує прийняття умов доступу; перевірити ліцензію, зафіксувати версії/хеші, не зберігати ваги чи токени у Git. Нові моделі не є вимогою першого етапу.
+Primary candidate: [VoxNexus-MT-0.6B-GGUF](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF), Q4_0 QAT (~346 MiB of weights), using [voxnexus-mt.cpp](https://github.com/VoxNexusAI/voxnexus-mt.cpp) on CPU or CUDA. This is not an estimate of actual RAM/VRAM usage or a guarantee of quality or speed. Weight downloads require accepting access terms; verify licensing, pin versions and hashes, and never commit weights or credentials. Additional models are not a first-stage requirement.
 
-Початковий набір мов: EN, UK, DE, JA, RU; мапінг на підтримані рушієм мовні коди. Прямий переклад для кожної підтриманої пари, якщо це потрібно; англійська не є обов'язковим посередником. Неявно непідтримувану мову не підміняти іншою.
+Initial languages: EN, UK, DE, JA, RU; map them to the engine's supported language codes. Translate directly between supported pairs where appropriate; English is not a mandatory pivot. Never silently substitute another language for an unsupported one.
 
-Сервіс повністю локальний, незалежний від OWUI, придатний для майбутніх клієнтів Tethys AI. Не передбачаються хмарні API, нове обладнання, fine-tuning Yuki або обов'язкова модифікація NInfer.
+The service must be completely local, independent of OWUI, and usable by future Tethys AI clients. Cloud APIs, new hardware, Yuki fine-tuning, and mandatory NInfer modifications are outside the initial scope.
 
-## 2. Архітектура
+## 2. Architecture
 
-- **Translation engine:** довгоживучий процес із завантаженою моделлю, спільний адаптер CPU/CUDA, окремі контексти/стани запитів за правилами API рушія. Не запускати CLI і не завантажувати модель на кожне речення. Фактичні можливості бібліотеки, потокобезпеку та розподіл ваг перевірити за вихідним кодом.
-- **Service:** локальний API для прямого перекладу, health/readiness, обмежена черга, скасування, метрики, дві одночасні незалежні трансляції мінімум. Конкретний API та спосіб інтеграції бібліотеки визначити після її дослідження. Не вводити сторонній оркестратор без необхідності.
-- **OWUI integration:** двосторонній мовний протокол, потоковий парсер, локальні налаштування, явний інструмент translate для випадків, де потрібен результат перед подальшим reasoning. Переклад не повинен вимагати tool call для кожного звичайного повідомлення.
-- **NInfer:** продовжує виконувати генерацію, reasoning і tool calls як раніше. Канонічна історія асистента зберігає оригінальний текст та службову семантику; переклад — окреме представлення. Інтеграцію з rolling cache/checkpoints перевіряти на реальних запитах. Не підміняти вже закешований префікс перекладеним текстом.
-- **Deployment:** розгляд CPU та GPU на наявному допоміжному хості; порівняти продуктивність і співіснування з embedding-сервісом. Не вимагати ресурсів основного inference GPU. Фінальний вибір бекенду тільки після бенчмарків.
+- **Translation engine:** Long-lived process with a loaded model, a shared CPU/CUDA adapter, and separate request contexts or states as required by the engine API. Do not start a CLI process or reload weights for every sentence. Inspect source code to establish actual library capabilities, thread safety, and weight sharing.
+- **Service:** Local API for direct translation, health/readiness, bounded queues, cancellation, metrics, and at least two independent concurrent translations. Determine the exact API and library integration after inspecting the engine. Avoid unnecessary external orchestration.
+- **OWUI integration:** Bidirectional language protocol, incremental stream parser, local settings, and an explicit translation tool for cases requiring translation before further reasoning. Ordinary messages must not require individual tool calls for translation.
+- **NInfer:** Continue generation, reasoning, and tool calls as before. Canonical assistant history retains original text and protocol semantics; translations are separate display representations. Validate rolling-cache and checkpoint integration with real requests. Never replace an already-cached prefix with translated text.
+- **Deployment:** Evaluate CPU and GPU on existing auxiliary hardware, including performance and coexistence with the embedding service. Do not require resources from the main inference GPU. Select the backend only after benchmarking.
 
-## 3. Мовна маршрутизація і режими
+## 3. Language routing and modes
 
-Налаштування зберігаються окремо для кожного чату. Рекомендовано підтримати обраний мовний default, автоматичне визначення мови, оригінал/переклад та повторне відображення вже збереженого результату. Точний UI та defaults узгодити під час інтеграції.
+Settings persist independently for each chat. Support a chosen default language, automatic detection, original/translated views, and redisplay of saved translations. Final UI details and defaults will be agreed during integration.
 
-| Режим | Семантика |
+| Mode | Semantics |
 |---|---|
-| Off | Нативна генерація Yuki, без автоматичного перекладу. Явний інструмент перекладу може використовуватися для прямо запитаних задач. |
-| On demand | Перекладаються явно позначені блоки або явні запити до інструмента; звичайний незазначений текст зберігається. |
-| Auto | Yuki визначає, де потрібен переклад і його напрямок, з використанням мовного контексту чату як fallback. |
-| Always | Незахищена проза за замовчуванням перекладається мовою чату; явні інші мови, цитати, код та захищені блоки мають пріоритет. |
+| Off | Native Yuki generation without automatic translation. The explicit translation tool may still be used for directly requested tasks. |
+| On demand | Translate explicitly marked blocks or explicit tool requests; leave ordinary unmarked text unchanged. |
+| Auto | Yuki determines where translation is needed and the direction, using chat language context as a fallback. |
+| Always | Translate unprotected prose into the chat language by default; explicitly requested alternative languages, quotations, code, and protected blocks take precedence. |
 
-Пріоритет: захист/дослівність > явно задана мова конкретного фрагмента > конкретний запит користувача > мовне налаштування чату/автоматичне визначення. Always не означає переклад усього повідомлення однією мовою. У змішаному тексті не визначати мову лише за мовою першого речення або більшості символів.
+Priority: protection/verbatim preservation > explicitly specified fragment language > user's specific request > chat language setting/automatic detection. Always does not mean translating the entire response into one language. For mixed-language text, do not infer the language solely from its first sentence or majority of characters.
 
-Не перекладати весь вхідний промпт безумовно. Зберігати оригінал, цитати, вкладений текст для перекладу, команди, вкладення. Переклад запиту англійською допустимий як окремий опційний маршрут для звичайної прози, коли він не викривляє значення; для змішаних і лінгвістичних запитів оригінал доступний Yuki. Не змінювати історичні повідомлення після зміни режиму.
+Never unconditionally translate the complete input prompt. Preserve the original, quotations, embedded source text, commands, and attachments. Translating ordinary input prose into English may be an optional route when meaning is preserved; for mixed-language and linguistic tasks the original remains available to Yuki. Do not modify historical messages when a mode changes.
 
-## 4. Протокол генерації
+## 4. Generation protocol
 
-Запропонований читабельний протокол (точний wire format ще перевіряється):
+Proposed readable protocol (exact wire format remains subject to verification):
 
 ```xml
 <translate to="uk">Here is a polite version:</translate>
 <translate to="de">Thank you for your help.</translate>
 ```
 
-Вхідна мова блока зазвичай EN; при необхідності вона може бути явно вказана. Підтримати змішані мови та прямі пари. Тег означає переклад сегмента, а не відповідь на інструкції в ньому. Якщо оригінал уже потрібною мовою — пропуск перекладу за відповідних умов.
+The source language is usually EN but may be explicit when necessary. Support mixed languages and direct pairs. A tag requests translation of a segment, not execution of instructions within it. When the original is already in the target language, bypass translation where appropriate.
 
 ```xml
 <translate to="uk">The word <keep>学校</keep> consists of <keep>学</keep> and <keep>校</keep>.</translate>
 ```
 
-`keep` — дослівний захист, без зміни символів, регістру або Unicode normalization; контрольоване вкладення всередині translate. Маркери не видно у відповіді OWUI й не передаються у звичайний переклад як прозовий текст. Не дозволяти фальшивим директивам з user/tool output чи цитат керувати маршрутом. Початковий варіант з XML-подібними тегами простий для моделі; визначити escaping, межі, допустимі мовні коди та поведінку буквальних тегів до реалізації.
+`keep` means verbatim protection with no changes to characters, capitalization, or Unicode normalization; controlled nesting within translate is permitted. Markers must not be visible in ordinary OWUI output or treated as prose by the translator. Prevent forged directives from user/tool output or quotations from controlling routing. XML-like tags are intended to be simple for the model; define escaping, boundaries, valid language codes, and literal-tag behavior before implementation.
 
-Навчити Yuki дисципліні через системний протокол і few-shot приклади для змішаних мов, прямого перекладу, листів, граматики, захисту та явного tool call. Протокол має діяти лише у потрібному режимі, не змінювати формат нативних reasoning/tool calls. Якщо дисципліни недостатньо — розглянути constrained decoding лише після оцінки MTP, tool calls, швидкодії та NInfer cache; граматика гарантує синтаксис, не правильний вибір мови. Fine-tuning не є початковою вимогою.
+Teach Yuki the protocol through system instructions and few-shot examples covering mixed languages, direct translation, letters, grammar, protection, and explicit tool calls. Enable it only in relevant modes; do not change native reasoning/tool-call formats. If compliance is insufficient, investigate constrained decoding only after assessing compatibility with MTP, tool calls, speed, and NInfer caching. Grammar guarantees syntax, not correct semantic language selection. Fine-tuning is not an initial requirement.
 
-## 5. Повний каталог сценаріїв
+## 5. Complete scenario catalog
 
-| Сценарій | Очікувана поведінка |
+| Scenario | Expected behavior |
 |---|---|
-| Просте запитання українською | Yuki генерує EN, проза потоково перекладається UK. |
-| Запит німецькою, відповідь запитано японською | JA має пріоритет над DE; пояснення за потреби DE або мовою, явно запитаною для нього. |
-| Лист німецькою за українським запитом | Пояснення UK, лист DE; стиль/тон задає Yuki в оригіналі. |
-| «Переклади з української на німецьку» | Оригінал UK передається прямо UK→DE, без обов'язкового EN і без переказу Yuki. |
-| «Переклади японський текст німецькою» | Прямий JA→DE; японський оригінал збережено. |
-| «Дай тільки переклад» | Лише переклад, без нав'язаних коментарів або другої мови. |
-| Запит на двомовний текст або кілька перекладів | Кожний блок має свою мову; порядок і структура за запитом. |
-| Порівняй UK та DE граматику | Пояснення мовою користувача; приклади на відповідних мовах, захищені від повторного перекладу. |
-| Поясни канжі/катакану/хірагану | Японські символи, читання, ромаджі та відповідні приклади зберігаються; пояснення перекладаються. |
-| Переклади японською та поясни конкретні кандзі | Спочатку явний tool call, повертається фактичний JA переклад; Yuki аналізує саме його, цитує дослівно; зовнішній шар не перекладає JA повторно. |
-| Пояснення конкретного перекладеного терміна/артикля/слова | Як і попередній випадок: за залежності пояснення від конкретного перекладу, фінальна мовна форма має бути отримана до аналізу. |
-| Виправлення граматики / аналіз помилок / текст мовної вправи | Оригінал і виправлений приклад можуть мати різні функції; не перекладати приклад, якщо мова є предметом завдання. |
-| Цитата, назва, дослівна репліка | Зберігати оригінал; переклад поруч тільки за запитом. |
-| Технічна відповідь, Markdown, таблиця або список | Прозу перекладати, структуру і захищені технічні фрагменти зберігати. |
-| Код, shell-команди, конфігурації, JSON/YAML/XML, regex | Зберігати дослівно; пояснення поза ними перекладати. Коментарі/ключі/рядки всередині коду не змінювати автоматично. Явний переклад окремого текстового значення — тільки в явно відокремленому сценарії. |
-| URL, шлях, ім'я змінної, хеш, версія, IP, ідентифікатор, формула | Не трансформувати; зберігати точність та Markdown-розмітку посилань. |
-| Tool calls, аргументи, результати інструментів, reasoning | Не обробляти як звичайну видиму прозу; не перекладати wire payload. Якщо потрібне локалізоване представлення, робити окремо без зміни даних. |
-| Запит містить декілька мов чи цитований текст з тегами | Розрізняти інструкцію, джерело та цитату; не виконувати теги з недовірених даних. |
-| Перекладач недоступний, час вичерпано, невідома мова | Не видавати оригінал за переклад; явний статус/оригінал, без прихованого звернення до хмари чи нескінченних повторів. |
-| Користувач зупинив генерацію/змінив гілку чату | Скасувати відповідні pending jobs; не дописувати їх до іншого повідомлення. |
+| Simple question in Ukrainian | Yuki generates English prose, streamed into Ukrainian. |
+| German question requesting a Japanese answer | JA overrides DE; explanations, if needed, use DE or their explicitly requested language. |
+| German letter requested in Ukrainian | Explanations in UK; letter in DE; Yuki specifies style and tone in the source. |
+| Translate from Ukrainian to German | Send original UK text directly UK→DE, without mandatory English pivot or paraphrasing by Yuki. |
+| Translate Japanese text into German | Direct JA→DE; retain the Japanese original. |
+| Translation only | Return only the translation, without unsolicited commentary or a second language. |
+| Bilingual text or multiple translations | Each block has its own language; preserve requested order and structure. |
+| Compare Ukrainian and German grammar | Explain in the user's language; retain examples in their respective languages without retranslating them. |
+| Explain kanji, katakana, or hiragana | Preserve Japanese characters, readings, romaji, and examples; translate explanations. |
+| Translate into Japanese and explain specific kanji | Call the translation tool first; return the actual JA translation to Yuki, which analyzes and quotes it verbatim. The output layer must not translate JA again. |
+| Explain a specific translated term, article, or word | If the explanation depends on exact translated wording, obtain that wording before analysis. |
+| Grammar correction, error analysis, or language exercise | Original and corrected examples may serve different purposes; do not translate examples when their language is the subject of the task. |
+| Quotation, title, or verbatim utterance | Preserve the original; add a translation alongside it only when requested. |
+| Technical answer, Markdown, table, or list | Translate prose while preserving structure and protected technical fragments. |
+| Code, shell commands, configuration, JSON/YAML/XML, regex | Preserve verbatim; translate surrounding explanations. Do not automatically modify comments, keys, or strings inside code. Explicit translation of individual text values must be a separate, clearly identified operation. |
+| URL, path, variable name, hash, version, IP, identifier, or formula | Preserve exact content and Markdown link structure. |
+| Tool calls, arguments, tool results, reasoning | Do not treat wire payloads as ordinary visible prose. Any localized display must be separate and must not alter underlying data. |
+| Mixed-language prompt or quoted text containing tags | Distinguish instructions, source text, and quotations; never execute tags originating in untrusted data. |
+| Translator unavailable, timed out, or unsupported language | Do not present an untranslated original as translated; expose status/original without covert cloud fallback or infinite retries. |
+| User stops generation or switches conversation branches | Cancel associated pending jobs; never append their results to another message. |
 
-Загальне правило: якщо важлива не лише семантика, а конкретна мовна форма, Yuki має або сама зафіксувати точну форму в keep, або одержати її від перекладача до того, як генерує залежне пояснення. Перекладач не переписує сформульоване раніше пояснення, щоб приховати невідповідність. Автоматичний режим не може гарантувати, що LLM завжди правильно розпізнає такі залежності; це перевіряється тестами і захисними інваріантами.
+General principle: when exact wording matters rather than meaning alone, Yuki must either lock the exact form using keep or obtain the translator's output before generating dependent explanations. The translator must not rewrite earlier explanations to conceal inconsistencies. Automatic routing cannot guarantee that an LLM recognizes every such dependency; verify using tests and protective invariants.
 
-## 6. Потік і контекст
+## 6. Streaming and context
 
-Звичайний шлях: генерація Yuki → інкрементальний парсер → сегментація завершених речень/абзаців → асинхронна черга перекладу → відображення результатів у правильному порядку. Не чекати завершення всього повідомлення, не перекладати кожний токен окремо. Можна віддавати готовий фрагмент EN без перекладу тільки коли це дозволено маршрутом. Для коротких і довгих повідомлень — адаптивна сегментація, обмеження розміру й затримки, а не фіксований великий буфер. Кінцевий flush потрібен навіть без крапки. Не розбивати Unicode, Japanese punctuation, Markdown spans, code fences, escape sequences, числа або скорочення некоректно.
+Normal path: Yuki generation → incremental parser → completed sentence/paragraph segmentation → asynchronous translation queue → ordered display. Do not wait for the full message or translate individual tokens. Emit ready English fragments untranslated only when routing permits it. Use adaptive segmentation with size and delay bounds rather than a fixed large buffer. Flush final content even without ending punctuation. Do not incorrectly split Unicode, Japanese punctuation, Markdown spans, code fences, escape sequences, numbers, or abbreviations.
 
-Якість: контекст достатній для узгодження роду, числа, займенників, артиклів, відмінків, стилю, термінів. Вивчити реальні обмеження моделі на довжину/контекст. Перевірити переклад більших сегментів і безпечні способи контексту; не сліпо додавати попередні речення, якщо рушій може перекласти їх повторно. Тимчасовий глосарій на рівні відповіді може допомогти термінології; примусові glossary constraints не слід вважати нативно підтримуваними. Підстановка placeholder прийнятна тільки якщо збереження, кількість і порядок перевіряються; якщо placeholder пошкоджений, не відновлювати навмання. Деталі — після тестів. Не склеювати незалежні переклади так, щоб втрачалася граматика навколо захищеного фрагмента.
+Quality: provide enough context for gender, number, pronouns, articles, cases, style, and terminology. Investigate actual model context and length limits. Evaluate larger segments and safe context strategies; do not blindly prepend previous sentences if the engine might translate them again. A temporary response-level glossary may help terminology consistency; do not assume native support for enforced glossary constraints. Placeholder substitution is acceptable only if preservation, count, and order can be verified; never guess how to restore a corrupted placeholder. Finalize details after testing. Do not combine independent translations in a way that breaks grammar around protected spans.
 
-Особливий шлях для залежних пояснень: Yuki → явний інструмент translate → фактичний результат в контексті Yuki → генерація пояснення → потоковий переклад незахищеної прози. Інструмент підтримує прямі пари та повертає оригінал/результат і мовні коди. Лише коли необхідно; додатковий round-trip неминучий, не обіцяємо однакову латентність із простим потоком.
+Special path for dependent explanations: Yuki → explicit translation tool → actual result in Yuki's context → explanation generation → streaming translation of unprotected prose. The tool supports direct pairs and returns source/result and language codes. Use only when necessary; an extra round trip is unavoidable, and latency cannot be assumed identical to ordinary streaming.
 
-## 7. Конкурентність, відмовостійкість, приватність
+## 7. Concurrency, resilience, and privacy
 
-Мінімум два одночасні незалежні клієнтські запити, не просто два HTTP-з'єднання із безумовною послідовною обробкою всього повідомлення. Для CPU/CUDA виміряти окремі контексти, реальне паралельне виконання/батчинг, необхідність кількох worker, пам'ять, справедливість черги та вплив на швидкість. Не припускати thread safety C ABI. Зафіксувати межі паралелізму, backpressure, timeout, cancellation, порядок сегментів і fair scheduling. Переклади/глосарії різних запитів не повинні змішуватися.
+Support at least two independent concurrent client requests, not merely two HTTP connections with unconditional serialization of entire messages. For CPU/CUDA, measure independent contexts, actual parallel execution/batching, worker requirements, memory, queue fairness, and throughput. Do not assume C ABI thread safety. Define concurrency bounds, backpressure, timeouts, cancellation, segment ordering, and fair scheduling. Never mix translations or glossaries between independent requests.
 
-Мережевий локальний сервіс з обмеженням доступу, без зовнішніх запитів під час inference. Ліміти розміру, bounded queues, валідація мов/даних, контроль журналювання (без змісту повідомлень за замовчуванням), окремі health/readiness. Недоступність моделі не повинна блокувати reasoning, псувати чат або зупиняти NInfer. Ніяких секретів у репозиторії.
+Provide a local network service with restricted access and no external network requests during inference. Validate languages and inputs, constrain payload sizes and queues, control logging (no message content by default), and expose separate health/readiness states. Model failure must not block reasoning, corrupt chats, or stop NInfer. Never commit secrets.
 
-Парсер: incremental state machine; теги можуть розриватися між SSE chunks, бути незакритими, вкладеними помилково, невідомими, буквальними в коді або користувацьких цитатах. Автоматичне відновлення лише якщо межі/маршрут однозначні; інакше безпечний дослівний fallback із видимим статусом. Не губити текст, не зливати службові маркери у відповіді, не робити повторний повний LLM decode. Не дозволяти пізньому результату перекладу перезаписувати фінальний, відредагований або скасований чат.
+Parser: incremental state machine. Tags can span SSE chunks, be unclosed, incorrectly nested, unknown, or literal within code and quotations. Recover automatically only when boundaries and routing are unambiguous; otherwise use a safe verbatim fallback with visible status. Do not lose content, expose protocol markers in ordinary output, or require complete LLM regeneration. Prevent late translation results from overwriting completed, edited, or cancelled messages.
 
-## 8. Критерії тестування та приймання
+## 8. Testing and acceptance criteria
 
-**Якість**: реальні тексти для EN↔UK/DE/JA/RU та потрібні прямі пари (UK→DE, JA→DE тощо): короткі фрази, природні листи, технічні пояснення, діалогові фрагменти, граматичні приклади, змішані мови, негативні приклади. Перевірка людиною на точність сенсу, артиклі/відмінки, природність, ввічливість, терміни, відсутність додавання/втрати інформації. Автоматична перевірка структури/дослівності. Без обіцянки якості DeepL або SOTA до фактичної оцінки.
+**Quality:** Real EN↔UK/DE/JA/RU texts and required direct pairs (UK→DE, JA→DE, etc.): short phrases, natural letters, technical explanations, dialogue, grammar examples, mixed languages, and negative cases. Human review of semantic fidelity, articles and inflection, naturalness, politeness, terminology, and omissions/additions. Automated structural and verbatim-preservation checks. No claims of DeepL-level or state-of-the-art quality before actual evaluation.
 
-**Продуктивність**: CPU і GPU, cold start окремо від warm; 1 і 2 клієнти, короткі/довгі тексти та потоки, p50/p95 TTFT і додаткова full-response latency, throughput та черга, RSS/VRAM, CPU/GPU utilization, вплив на embedding latency. Порівнювати з baseline без перекладу на тих самих запитах. Ціль для типового короткого запиту — приблизно +1–2 с або менше, не жорстка гарантія до вимірювань. Вимірювати затримку першого видимого перекладеного фрагмента й завершення; не приховувати додаткову затримку залежних від перекладу задач. Межі приймання узгодити за результатами CPU/GPU тестів.
+**Performance:** Benchmark CPU and GPU; separate cold start from warm execution; one and two clients, short/long texts and streams; p50/p95 time to first visible output and added completion latency, throughput, queueing, RSS/VRAM, CPU/GPU utilization, and embedding latency impact. Compare with untranslated baseline using identical requests. Target approximately +1–2 seconds or less for typical short responses, not a hard guarantee prior to measurement. Measure first visible translated fragment and completion time, including unavoidable latency of dependent translation tasks. Agree acceptance thresholds based on hardware results.
 
-**Надійність**: unit/integration тести parser/segmentation/protection/routing, property/fuzz-тести розбиття потоку, дві незалежні трансляції, cancellation, timeout, worker death, від'єднання, повторна генерація, редагування, reconnect/reload, код/JSON/Markdown, unsupported language, відмова перекладача, literal tags, контекст та історія, відсутність raw tool transformations. Функціональність OWUI та rolling cache/checkpoints перевірити до production deployment. Не вважати першу успішну демо сертифікацією.
+**Reliability:** Unit/integration tests for parser, segmentation, protection, and routing; property/fuzz tests for stream fragmentation; independent concurrent translations, cancellation, timeout, worker death, disconnect, regeneration, edit, reconnect/reload, code/JSON/Markdown, unsupported languages, translator failure, literal tags, context and history, and unchanged raw tool payloads. Validate OWUI functionality and rolling-cache/checkpoints prior to production deployment. A successful demonstration alone is not certification.
 
-## 9. Послідовність розробки
+## 9. Development sequence
 
-1. **Затвердження специфікації** (цей документ). Ніякої реалізації до підтвердження.
-2. Дослідження ABI/вихідного коду рушія, підтримки мов/контекстів, CPU/CUDA, потокобезпеки; відтворюваний локальний benchmark та простий адаптер.
-3. Автономний сервіс з перевіреним API, одночасністю, метриками і fault handling.
-4. Протокол та потоковий парсер з тестовим перекладачем; захист, багатомовність, порядок, помилки.
-5. Нативна OWUI інтеграція: режими на чат, оригінал/переклад, explicit tool, system protocol; перевірка NInfer cache.
-6. Якості/продуктивність на реальній моделі CPU і GPU, приймальні сценарії, оптимізація.
-7. Production deployment після тестів, документація, rollback.
+1. **Approve this specification.** No implementation before confirmation.
+2. Investigate engine ABI/source, language and context support, CPU/CUDA, and thread safety; build reproducible local benchmarks and a simple adapter.
+3. Independent service with tested API, concurrency, metrics, and fault handling.
+4. Protocol and incremental parser with a test translator; protection, multilingual routing, ordering, and failure handling.
+5. Native OWUI integration: per-chat modes, original/translated views, explicit tool, system protocol, and NInfer cache validation.
+6. Quality and performance testing using the real model on CPU and GPU, acceptance scenarios, and optimization.
+7. Production deployment after testing, documentation, and rollback.
 
-Git: `main` — стабільні перевірені milestones, `dev` — основна розробка; додаткові гілки тільки за необхідності. Регулярно merge завершені й протестовані milestones. Підтримувати checkpoint у ChatGPT після суттєвих етапів. Код модульний, зрозумілий, без зайвої складності, не вводити непогоджені функціональні вимоги.
+Git: `main` contains stable tested milestones; `dev` is the primary development branch; additional branches only when needed. Merge completed and tested milestones regularly. Maintain a ChatGPT checkpoint after significant stages. Keep code modular and understandable without unnecessary complexity or unapproved functional requirements.
 
-## 10. Що не вирішено на цьому етапі
+**Repository language rule:** Always use English for GitHub documentation, code comments, commit messages, pull requests, issues, and other repository-facing communication. Literal multilingual examples, translation fixtures, and machine data are not an excuse to use non-English explanatory text; preserve them when required for functionality or testing.
 
-Вибір CPU/GPU, worker/concurrency strategy, фактичні latency/quality numbers, точний API/протокол escaping, реалізація захисту в NMT, глосарій/контекст, механізм OWUI UI та збереження canonical/display, defaults режимів, потреба у constrained decoding. Це питання інженерних досліджень після затвердження, а не приховані рішення. Немає підтвердження роботи на реальному обладнанні, обрана модель ще не протестована в цьому проєкті.
+## 10. Open engineering decisions
+
+CPU/GPU selection, worker/concurrency strategy, measured latency and quality, exact API and protocol escaping, NMT protection mechanism, glossary/context strategy, OWUI UI and canonical/display persistence mechanism, mode defaults, and whether constrained decoding is necessary. These require investigation after approval, not hidden assumptions. Real-hardware operation has not been demonstrated, and the selected model has not yet been tested in this project.
