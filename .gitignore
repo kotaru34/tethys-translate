@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+runtime/
+models/
+*.gguf
+*.so
+*.so.*
+benchmark-*.json
+benchmark-*.log
