@@ -1,6 +1,6 @@
-# Tethys Translate — Specification v0.1 (draft for approval)
+# Tethys Translate — Specification v0.2 (approved core, experimental integration)
 
-Status: **DRAFT — awaiting owner approval.** These are requirements and a proposed architecture, not implemented functionality.
+Status: **Core requirements approved; experimental OWUI integration authorized.** The final production integration is explicitly deferred pending testing and owner approval.
 
 ## 1. Purpose and scope
 
@@ -16,13 +16,13 @@ The service must be completely local, independent of OWUI, and usable by future 
 
 - **Translation engine:** Long-lived process with a loaded model, a shared CPU/CUDA adapter, and separate request contexts or states as required by the engine API. Do not start a CLI process or reload weights for every sentence. Inspect source code to establish actual library capabilities, thread safety, and weight sharing.
 - **Service:** Local API for direct translation, health/readiness, bounded queues, cancellation, metrics, and at least two independent concurrent translations. Determine the exact API and library integration after inspecting the engine. Avoid unnecessary external orchestration.
-- **OWUI integration:** Bidirectional language protocol, incremental stream parser, local settings, and an explicit translation tool for cases requiring translation before further reasoning. Ordinary messages must not require individual tool calls for translation.
+- **OWUI integration (experimental):** Add a separate Yuki work profile, tentatively named `translate`, alongside existing profiles such as standard and code. Translation control levels (Off, On demand, Auto, Always) belong to this profile and must not alter other profiles. Use a bidirectional language protocol, incremental stream parser, local settings, and an explicit translation tool for dependent reasoning. Ordinary messages must not require an individual tool call for translation. Final production integration is subject to separate review after testing.
 - **NInfer:** Continue generation, reasoning, and tool calls as before. Canonical assistant history retains original text and protocol semantics; translations are separate display representations. Validate rolling-cache and checkpoint integration with real requests. Never replace an already-cached prefix with translated text.
 - **Deployment:** Evaluate CPU and GPU on existing auxiliary hardware, including performance and coexistence with the embedding service. Do not require resources from the main inference GPU. Select the backend only after benchmarking.
 
 ## 3. Language routing and modes
 
-Settings persist independently for each chat. Support a chosen default language, automatic detection, original/translated views, and redisplay of saved translations. Final UI details and defaults will be agreed during integration.
+Settings persist independently for each chat. The experimental translation work profile exposes the modes below. Support a chosen default language, automatic detection, original/translated views, and redisplay of saved translations. Other work profiles retain existing behavior. Final UI details and production integration are not approved yet.
 
 | Mode | Semantics |
 |---|---|
@@ -107,13 +107,13 @@ Parser: incremental state machine. Tags can span SSE chunks, be unclosed, incorr
 
 ## 9. Development sequence
 
-1. **Approve this specification.** No implementation before confirmation.
+1. **Core specification approved.** Experimental translation profile authorized; production OWUI integration remains open.
 2. Investigate engine ABI/source, language and context support, CPU/CUDA, and thread safety; build reproducible local benchmarks and a simple adapter.
 3. Independent service with tested API, concurrency, metrics, and fault handling.
 4. Protocol and incremental parser with a test translator; protection, multilingual routing, ordering, and failure handling.
-5. Native OWUI integration: per-chat modes, original/translated views, explicit tool, system protocol, and NInfer cache validation.
+5. Experimental OWUI translation work profile: per-chat modes within the profile, original/translated views, explicit tool, system protocol, and NInfer cache validation.
 6. Quality and performance testing using the real model on CPU and GPU, acceptance scenarios, and optimization.
-7. Production deployment after testing, documentation, and rollback.
+7. Review experimental results with the owner, agree final production integration, then deploy after testing, documentation, and rollback.
 
 Git: `main` contains stable tested milestones; `dev` is the primary development branch; additional branches only when needed. Merge completed and tested milestones regularly. Maintain a ChatGPT checkpoint after significant stages. Keep code modular and understandable without unnecessary complexity or unapproved functional requirements.
 
@@ -121,4 +121,5 @@ Git: `main` contains stable tested milestones; `dev` is the primary development 
 
 ## 10. Open engineering decisions
 
-CPU/GPU selection, worker/concurrency strategy, measured latency and quality, exact API and protocol escaping, NMT protection mechanism, glossary/context strategy, OWUI UI and canonical/display persistence mechanism, mode defaults, and whether constrained decoding is necessary. These require investigation after approval, not hidden assumptions. Real-hardware operation has not been demonstrated, and the selected model has not yet been tested in this project.
+CPU/GPU selection, worker/concurrency strategy, measured latency and quality, exact API and protocol escaping, NMT protection mechanism, glossary/context strategy, OWUI UI and canonical/display persistence mechanism, mode defaults, and whether constrained decoding is necessary. These require investigation during development; the final production OWUI integration requires separate approval. Real-hardware operation has not been demonstrated, and the selected model has not yet been tested in this project.
+
